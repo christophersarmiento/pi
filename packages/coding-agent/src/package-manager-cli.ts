@@ -20,6 +20,7 @@ import {
 	detectInstallMethod,
 	getAgentDir,
 	getPackageDir,
+	getPnpmMinimumReleaseAge,
 	getSelfUpdateCommand,
 	getSelfUpdateUnavailableInstruction,
 	PACKAGE_NAME,
@@ -1064,7 +1065,10 @@ export async function handlePackageCommand(
 						packageName: selfUpdatePlan.packageName,
 						installSpec: selfUpdatePlan.installSpec,
 					};
-					const selfUpdateCommand = getSelfUpdateCommand(PACKAGE_NAME, selfUpdateNpmCommand, selfUpdateTarget);
+					const selfUpdateCommand = getSelfUpdateCommand(PACKAGE_NAME, selfUpdateNpmCommand, selfUpdateTarget, {
+						pnpmMinimumReleaseAge:
+							target.type === "all" && installMethod === "pnpm" ? getPnpmMinimumReleaseAge(agentDir) : undefined,
+					});
 					if (!selfUpdateCommand) {
 						printSelfUpdateUnavailable(selfUpdateNpmCommand, selfUpdateTarget);
 						process.exitCode = 1;

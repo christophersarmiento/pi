@@ -5,6 +5,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import {
 	detectInstallMethod,
 	findNodePackageDir,
+	getPnpmMinimumReleaseAge,
 	getSelfUpdateCommand,
 	getSelfUpdateUnavailableInstruction,
 	getUpdateInstruction,
@@ -156,6 +157,26 @@ describe("findNodePackageDir", () => {
 		writeFileSync(join(distDir, "package.json"), "{}");
 
 		expect(findNodePackageDir(bundleDir)).toBe(tempDir);
+	});
+});
+
+describe("getPnpmMinimumReleaseAge", () => {
+	test("reads minimumReleaseAge from the managed pnpm workspace", () => {
+		tempDir = mkdtempSync(join(tmpdir(), "pi-pnpm-config-"));
+		const npmDir = join(tempDir, "npm");
+		mkdirSync(npmDir);
+		writeFileSync(join(npmDir, "pnpm-workspace.yaml"), "minimumReleaseAge: 1440\n");
+
+		expect(getPnpmMinimumReleaseAge(tempDir)).toBe(1440);
+	});
+
+	test("rejects an invalid minimumReleaseAge", () => {
+		tempDir = mkdtempSync(join(tmpdir(), "pi-pnpm-config-"));
+		const npmDir = join(tempDir, "npm");
+		mkdirSync(npmDir);
+		writeFileSync(join(npmDir, "pnpm-workspace.yaml"), "minimumReleaseAge: recent\n");
+
+		expect(() => getPnpmMinimumReleaseAge(tempDir)).toThrow("expected a non-negative number");
 	});
 });
 
@@ -343,6 +364,20 @@ describe("detectInstallMethod", () => {
 				},
 			],
 		});
+	});
+
+	test("applies a configured minimum release age to pnpm self-updates", () => {
+		createPnpmGlobalInstall();
+
+		const command = getSelfUpdateCommand(
+			"@earendil-works/pi-coding-agent",
+			undefined,
+			"@earendil-works/pi-coding-agent",
+			{ pnpmMinimumReleaseAge: 1440 },
+		);
+
+		expect(command?.args).toContain("--config.minimumReleaseAge=1440");
+		expect(command?.args).not.toContain("--config.minimumReleaseAge=0");
 	});
 
 	test("self-updates pnpm v11 global installs resolved through the store", () => {

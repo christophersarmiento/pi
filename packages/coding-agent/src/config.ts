@@ -2,6 +2,7 @@ import { accessSync, constants, existsSync, readFileSync, realpathSync } from "f
 import { homedir } from "os";
 import { basename, dirname, join, resolve, sep, win32 } from "path";
 import { fileURLToPath } from "url";
+import { parse } from "yaml";
 import { spawnProcessSync } from "./utils/child-process.ts";
 import { normalizePath } from "./utils/paths.ts";
 import { stripBom } from "./utils/text.ts";
@@ -40,6 +41,10 @@ export interface SelfUpdateCommand extends SelfUpdateCommandStep {
 }
 
 export type SelfUpdatePackageTarget = string | { packageName: string; installSpec?: string };
+
+export interface SelfUpdateCommandOptions {
+	pnpmMinimumReleaseAge?: number;
+}
 
 function normalizeSelfUpdatePackageTarget(target: SelfUpdatePackageTarget): {
 	packageName: string;
@@ -118,6 +123,7 @@ function getSelfUpdateCommandForMethod(
 	installedPackageName: string,
 	updatePackageTarget: SelfUpdatePackageTarget = installedPackageName,
 	npmCommand?: string[],
+	options: SelfUpdateCommandOptions = {},
 ): SelfUpdateCommand | undefined {
 	const target = normalizeSelfUpdatePackageTarget(updatePackageTarget);
 	switch (method) {
@@ -135,7 +141,7 @@ function getSelfUpdateCommandForMethod(
 					"install",
 					"-g",
 					"--ignore-scripts",
-					"--config.minimumReleaseAge=0",
+					`--config.minimumReleaseAge=${options.pnpmMinimumReleaseAge ?? 0}`,
 					...binDirArgs,
 					target.installSpec,
 				]),
@@ -317,9 +323,10 @@ export function getSelfUpdateCommand(
 	packageName: string,
 	npmCommand?: string[],
 	updatePackageTarget: SelfUpdatePackageTarget = packageName,
+	options: SelfUpdateCommandOptions = {},
 ): SelfUpdateCommand | undefined {
 	const method = detectInstallMethod();
-	const command = getSelfUpdateCommandForMethod(method, packageName, updatePackageTarget, npmCommand);
+	const command = getSelfUpdateCommandForMethod(method, packageName, updatePackageTarget, npmCommand, options);
 	if (!command || !isManagedByGlobalPackageManager(method, packageName, npmCommand) || !isSelfUpdatePathWritable()) {
 		return undefined;
 	}
@@ -527,6 +534,38 @@ export function getAgentDir(): string {
 		return expandTildePath(envDir);
 	}
 	return join(homedir(), CONFIG_DIR_NAME, "agent");
+}
+
+export function getPnpmMinimumReleaseAge(agentDir: string = getAgentDir()): number | undefined {
+	const configPath = join(agentDir, "npm", "pnpm-workspace.yaml");
+	let content: string;
+	try {
+		content = readFileSync(configPath, "utf-8");
+	} catch (error: unknown) {
+		if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+			return undefined;
+		}
+		throw error;
+	}
+
+	let parsed: unknown;
+	try {
+		parsed = parse(stripBom(content));
+	} catch (error: unknown) {
+		throw new Error(`Could not parse ${configPath}`, { cause: error });
+	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		return undefined;
+	}
+
+	const minimumReleaseAge = (parsed as Record<string, unknown>).minimumReleaseAge;
+	if (minimumReleaseAge === undefined) {
+		return undefined;
+	}
+	if (typeof minimumReleaseAge !== "number" || !Number.isFinite(minimumReleaseAge) || minimumReleaseAge < 0) {
+		throw new Error(`Invalid minimumReleaseAge in ${configPath}: expected a non-negative number`);
+	}
+	return minimumReleaseAge;
 }
 
 /** Get path to user's custom themes directory */

@@ -849,6 +849,64 @@ else {
 		}
 	});
 
+	it("respects the managed pnpm workspace minimumReleaseAge during update --all", async () => {
+		const globalRoot = join(tempDir, "pnpm", "global", "v11");
+		const selfPackageDir = join(globalRoot, "node_modules", ...PACKAGE_NAME.split("/"));
+		const fakeBinDir = join(tempDir, "bin");
+		const fakePnpmModulePath = join(tempDir, "fake-pnpm.cjs");
+		const fakePnpmPath = join(fakeBinDir, process.platform === "win32" ? "pnpm.cmd" : "pnpm");
+		const recordPath = join(tempDir, "pnpm-update-all.json");
+		mkdirSync(selfPackageDir, { recursive: true });
+		mkdirSync(fakeBinDir, { recursive: true });
+		mkdirSync(join(agentDir, "npm"), { recursive: true });
+		writeFileSync(join(selfPackageDir, "package.json"), JSON.stringify({ name: PACKAGE_NAME, version: VERSION }));
+		writeFileSync(join(agentDir, "npm", "pnpm-workspace.yaml"), "minimumReleaseAge: 1440\n");
+		writeFileSync(
+			fakePnpmModulePath,
+			`const fs = require("node:fs");
+const args = process.argv.slice(2);
+if (args[0] === "root" && args[1] === "-g") {
+	console.log(${JSON.stringify(globalRoot)});
+} else {
+	fs.writeFileSync(${JSON.stringify(recordPath)}, JSON.stringify(args));
+}
+`,
+		);
+		writeFileSync(
+			fakePnpmPath,
+			process.platform === "win32"
+				? `@echo off\r\n"${originalExecPath}" "${fakePnpmModulePath}" %*\r\n`
+				: `#!/bin/sh\nexec "${originalExecPath}" "${fakePnpmModulePath}" "$@"\n`,
+		);
+		chmodSync(fakePnpmPath, 0o755);
+		process.env.PATH = `${fakeBinDir}${process.env.PATH ? `${delimiter}${process.env.PATH}` : ""}`;
+		process.env.PI_PACKAGE_DIR = selfPackageDir;
+		Object.defineProperty(process, "execPath", {
+			value: join(tempDir, "pnpm", "bin", "node"),
+			configurable: true,
+		});
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => Response.json({ version: getNewerPatchVersion() })),
+		);
+
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+		try {
+			await expect(runPackageCommandDirectly(["update", "--all"])).resolves.toBeUndefined();
+
+			expect(process.exitCode).toBeUndefined();
+			expect(errorSpy).not.toHaveBeenCalled();
+			const recordedArgs = JSON.parse(readFileSync(recordPath, "utf-8")) as string[];
+			expect(recordedArgs).toContain("--config.minimumReleaseAge=1440");
+			expect(recordedArgs).not.toContain("--config.minimumReleaseAge=0");
+		} finally {
+			logSpy.mockRestore();
+			errorSpy.mockRestore();
+		}
+	});
+
 	it("prints a pnpm metadata hint when self-update fails", async () => {
 		const globalRoot = join(tempDir, "pnpm", "global", "v11");
 		const selfPackageDir = join(globalRoot, "node_modules", "@earendil-works", "pi-coding-agent");
